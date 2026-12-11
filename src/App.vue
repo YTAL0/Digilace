@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 
 interface DocumentoPdf {
   nome: string;
@@ -13,12 +14,29 @@ const documentos = ref<DocumentoPdf[]>([]);
 const erro = ref("");
 const carregando = ref(false);
 
+async function escolherPasta() {
+  erro.value = "";
+  try {
+    const selecionada = await open({
+      directory: true,
+      multiple: false,
+      title: "Escolha uma pasta para o Digilace",
+    });
+    if (typeof selecionada === "string" && selecionada.length > 0) {
+      caminhoPasta.value = selecionada;
+      await buscarPdfs();
+    }
+  } catch (e) {
+    erro.value = `Erro ao abrir seletor de pasta: ${String(e)}`;
+  }
+}
+
 async function buscarPdfs() {
   erro.value = "";
   documentos.value = [];
 
   if (!caminhoPasta.value.trim()) {
-    erro.value = "Informe o caminho de uma pasta antes de buscar.";
+    erro.value = "Escolha ou informe o caminho de uma pasta antes de buscar.";
     return;
   }
 
@@ -54,6 +72,9 @@ function formatarTamanho(bytes: number): string {
         type="text"
         placeholder="Ex.: C:\Users\ytalo\Downloads"
       />
+      <button type="button" @click="escolherPasta" :disabled="carregando">
+        Escolher pasta
+      </button>
       <button type="submit" :disabled="carregando">
         {{ carregando ? "Buscando..." : "Listar PDFs" }}
       </button>

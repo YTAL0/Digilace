@@ -8,7 +8,6 @@ pub struct DocumentoPdf {
     pub caminho: String,
     pub tamanho_bytes: u64,
 }
-
 #[tauri::command]
 fn listar_pdfs_da_pasta(caminho_pasta: String) -> Result<Vec<DocumentoPdf>, String> {
     let path = Path::new(&caminho_pasta);
@@ -50,11 +49,11 @@ fn listar_pdfs_da_pasta(caminho_pasta: String) -> Result<Vec<DocumentoPdf>, Stri
 
     Ok(documentos)
 }
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![listar_pdfs_da_pasta])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
