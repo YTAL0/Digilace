@@ -2,6 +2,8 @@ use serde::Serialize;
 use std::fs;
 use std::path::Path;
 
+const PREFIXOS_CATEGORIA: [&str; 3] = ["CMC_", "BKS_", "DOC_"];
+
 #[derive(Serialize, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum CategoriaArquivo {
@@ -38,6 +40,16 @@ fn classificar_arquivo(nome: &str, extensao_lower: &str) -> CategoriaArquivo {
     } else {
         CategoriaArquivo::Others
     }
+}
+
+fn remover_prefixo_categoria_existente(nome: &str) -> &str {
+    let nome_upper = nome.to_uppercase();
+    for prefixo in PREFIXOS_CATEGORIA {
+        if nome_upper.starts_with(prefixo) && nome.len() >= prefixo.len() {
+            return &nome[prefixo.len()..];
+        }
+    }
+    nome
 }
 
 #[tauri::command]
@@ -122,7 +134,16 @@ fn prefixar_pdfs(caminhos: Vec<String>, prefixo: String) -> Result<ResultadoPref
             continue;
         }
 
-        let novo_nome = format!("{}{}", prefixo_limpo, nome_str);
+        let base_sem_prefixo = if PREFIXOS_CATEGORIA
+            .iter()
+            .any(|p| prefixo_limpo.eq_ignore_ascii_case(p))
+        {
+            remover_prefixo_categoria_existente(&nome_str)
+        } else {
+            &nome_str
+        };
+
+        let novo_nome = format!("{}{}", prefixo_limpo, base_sem_prefixo);
         let destino = pai.join(&novo_nome);
 
         if destino.exists() {
