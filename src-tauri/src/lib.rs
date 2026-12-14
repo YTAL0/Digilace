@@ -1,12 +1,22 @@
 use serde::Serialize;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+#[derive(Serialize, Clone, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum CategoriaArquivo {
+    Comics,
+    Books,
+    Docs,
+    Others,
+}
 
 #[derive(Serialize)]
-pub struct DocumentoPdf {
+pub struct DocumentoArquivo {
     pub nome: String,
     pub caminho: String,
     pub tamanho_bytes: u64,
+    pub categoria: CategoriaArquivo,
 }
 
 #[derive(Serialize)]
@@ -16,8 +26,22 @@ pub struct ResultadoPrefixo {
     pub erros: Vec<String>,
 }
 
+fn classificar_arquivo(nome: &str, extensao_lower: &str) -> CategoriaArquivo {
+    let nome_upper = nome.to_uppercase();
+
+    if nome_upper.starts_with("CMC_") || extensao_lower == "cbz" || extensao_lower == "cbr" {
+        CategoriaArquivo::Comics
+    } else if nome_upper.starts_with("BKS_") {
+        CategoriaArquivo::Books
+    } else if nome_upper.starts_with("DOC_") {
+        CategoriaArquivo::Docs
+    } else {
+        CategoriaArquivo::Others
+    }
+}
+
 #[tauri::command]
-fn listar_pdfs_da_pasta(caminho_pasta: String) -> Result<Vec<DocumentoPdf>, String> {
+fn listar_arquivos_da_pasta(caminho_pasta: String) -> Result<Vec<DocumentoArquivo>, String> {
     let path = Path::new(&caminho_pasta);
 
     if !path.exists() || !path.is_dir() {
@@ -31,13 +55,15 @@ fn listar_pdfs_da_pasta(caminho_pasta: String) -> Result<Vec<DocumentoPdf>, Stri
         let caminho_arquivo = entrada.path();
 
         if caminho_arquivo.is_file() {
-            let eh_pdf = caminho_arquivo
+            let ext_lower = caminho_arquivo
                 .extension()
                 .and_then(|ext| ext.to_str())
-                .map(|ext| ext.eq_ignore_ascii_case("pdf"))
-                .unwrap_or(false);
+                .map(|ext| ext.to_ascii_lowercase())
+                .unwrap_or_default();
 
-            if eh_pdf {
+            let suportado = matches!(ext_lower.as_str(), "pdf" | "cbz" | "cbr");
+
+            if suportado {
                 let nome = caminho_arquivo
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -45,11 +71,13 @@ fn listar_pdfs_da_pasta(caminho_pasta: String) -> Result<Vec<DocumentoPdf>, Stri
                     .to_string();
 
                 let tamanho_bytes = entrada.metadata().map(|m| m.len()).unwrap_or(0);
+                let categoria = classificar_arquivo(&nome, &ext_lower);
 
-                documentos.push(DocumentoPdf {
+                documentos.push(DocumentoArquivo {
                     nome,
                     caminho: caminho_arquivo.to_string_lossy().to_string(),
                     tamanho_bytes,
+                    categoria,
                 });
             }
         }
@@ -60,52 +88,49 @@ fn listar_pdfs_da_pasta(caminho_pasta: String) -> Result<Vec<DocumentoPdf>, Stri
 
 #[tauri::command]
 fn prefixar_pdfs(caminhos: Vec<String>, prefixo: String) -> Result<ResultadoPrefixo, String> {
-    if prefixo.trim().is_empty() {
-        return Err("Informe um prefixo válido (ex.: 232__).".into());
+    let prefixo_limpo = prefixo.trim();
+    if prefixo_limpo.is_empty() {
+        return Err("Informe um prefixo antes de aplicar.".into());
     }
 
-    if prefixo.contains('/') || prefixo.contains('\\') {
-        return Err("O prefixo não pode conter barras (/ ou \\).".into());
-    }
-
-    let mut renomeados: usize = 0;
-    let mut ignorados: usize = 0;
-    let mut erros: Vec<String> = Vec::new();
+    let mut renomeados = 0;
+    let mut ignorados = 0;
+    let mut erros = Vec::new();
 
     for caminho_str in caminhos {
-        let origem = PathBuf::from(&caminho_str);
+        let origem = Path::new(&caminho_str);
 
         if !origem.exists() || !origem.is_file() {
             erros.push(format!("Arquivo não encontrado: {}", caminho_str));
             continue;
         }
 
-        let Some(pasta_pai) = origem.parent() else {
+        let Some(pai) = origem.parent() else {
             erros.push(format!("Pasta pai inválida para: {}", caminho_str));
             continue;
         };
 
         let Some(nome_os) = origem.file_name() else {
-            erros.push(format!("Nome de arquivo inválido para: {}", caminho_str));
+            erros.push(format!("Nome de arquivo inválido: {}", caminho_str));
             continue;
         };
 
         let nome_str = nome_os.to_string_lossy();
 
-        if nome_str.starts_with(&prefixo) {
+        if nome_str.starts_with(prefixo_limpo) {
             ignorados += 1;
             continue;
         }
 
-        let novo_nome = format!("{}{}", prefixo, nome_str);
-        let destino = pasta_pai.join(novo_nome);
+        let novo_nome = format!("{}{}", prefixo_limpo, nome_str);
+        let destino = pai.join(&novo_nome);
 
         if destino.exists() {
-            ignorados += 1;
+            erros.push(format!("Já existe um arquivo chamado '{}'.", novo_nome));
             continue;
         }
 
-        match fs::rename(&origem, &destino) {
+        match fs::rename(origem, &destino) {
             Ok(_) => renomeados += 1,
             Err(e) => erros.push(format!("Falha ao renomear '{}': {}", nome_str, e)),
         }
@@ -124,7 +149,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            listar_pdfs_da_pasta,
+            listar_arquivos_da_pasta,
             prefixar_pdfs
         ])
         .run(tauri::generate_context!())
